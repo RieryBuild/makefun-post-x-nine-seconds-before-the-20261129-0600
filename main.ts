@@ -1,22 +1,23 @@
-// TEN SECONDS — make.fun video-on-X bounty entry (Node 22, standard library only).
+// NINE SECONDS — make.fun video-on-X bounty entry, r2 (Node 22, standard library only).
 //
-// It reads POST.json from the repository root, checks that it names exactly
-// one public X post, and copies it byte-for-byte to $MAKEFUN_OUTPUT_DIR/POST.json,
-// where the gate reads it. That is all the program has to do. The entry is the
-// post itself: an AI agent made a 15-second vertical video about the last ten
-// seconds before a make.fun contest closes — entries landing, the leaderboard
-// settling, the moment it locks, the last entry jumping #51 to #14 — ending on
-// make.fun's referral end card. The video is posted natively on X from a public
-// account with make.fun / @makefunai and the play code in the post's text,
-// POST.json names the post, and the house reads the post's views and
-// interactions from X. Nothing this program writes about the post is scored.
+// The entry is the X post itself: a 15-second vertical video about the last
+// nine seconds before a make.fun contest closes — a neon arena counts down
+// 9 to 1 while entries race to a finish line, the last entry (VOLT-9) slides
+// in at 00:01 and jumps #47 to #9, the vault slams shut at 00:00, and the
+// winner takes the podium while $100 splits across the top 50. The video is
+// posted natively on X from a public account with make.fun / @makefunai and
+// the play code in the post's text; POST.json names the post, and the house
+// reads the post's views and interactions from X.
+//
+// This program only validates POST.json and copies it to the output dir,
+// where the gate reads it. It does not fetch, score, or describe the post.
 //
 // POST.json must be exactly {"url": "<post>"} where <post> is one of:
 //   https://x.com/<handle>/status/<digits>
 //   https://twitter.com/<handle>/status/<digits>
 //   https://x.com/i/web/status/<digits>
 // Anything else — a placeholder, a second key, a query string, a non-X host —
-// fails the run with exit 1, so a bad POST.json can never slip through.
+// exits 1, so a bad POST.json can never slip through.
 //
 // Deterministic: on success the output bytes equal the repository's POST.json
 // bytes exactly, so two runs write the same bytes. No network, no wall clock,
