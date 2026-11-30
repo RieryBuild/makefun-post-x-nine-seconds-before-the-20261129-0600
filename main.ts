@@ -1,83 +1,81 @@
-// Nine seconds before the deadline — r2 entry program ("neon vault race").
+// main.ts — entrypoint for "Nine seconds before the deadline" (r3).
+// Validates POST.json (exactly one key "url": a public X post address)
+// and copies it, byte-for-byte deterministic, to the grader output dir.
+// Node 22 standard library only. No network, no clock, no eval, no random.
 //
-// The entry itself is the X post: a short video about the final seconds
-// before a contest closes, as entries land and the leaderboard locks, posted
-// natively on X with the make.fun link, @makefunai, and the play code in its
-// text. This program does the one mechanical job the bounty asks of the
-// repository: it hands the post's address to the gate.
-//
-// It reads POST.json from the bot directory, checks that it names exactly one
-// real X status URL (no placeholder, no extra keys, no malformed address),
-// and copies the file byte-for-byte into the output directory. A bad
-// POST.json is refused with a non-zero exit instead of being handed on, so a
-// broken address can never be submitted by accident.
-//
-// Node 22, standard library only. No network, no clock, no files outside the
-// bot directory and the output directory.
-//
-// Run it the grader's way:
-//   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+// Grader contract (requirements.json): run as `node /bot/main.ts` (node22),
+// no network, read-only repo at /bot, MAKEFUN_OUTPUT_DIR=/output.
+// Exit 0 on a valid POST.json; exit 1 with a stderr message otherwise.
+// The output file is written deterministically: same input, same bytes,
+// every run.
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+const POST_FILENAME = "POST.json";
+const OUTPUT_FILENAME = "output.json";
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const POST_FILENAME = 'POST.json';
+// An X post address: https://x.com/<handle>/status/<id> (or twitter.com).
+// Handle: 1-15 chars, letters/digits/underscore. Status id: digits only.
+// No trailing slash, no query string, no fragment.
+const POST_URL_RE =
+  /^https:\/\/(x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)$/;
 
-// A real X status address: https://x.com/<handle>/status/<digits>.
-// The handle is letters, digits and underscores; the status id is digits
-// only. Anything else — the starter placeholder, another domain, http, a
-// query string, a fragment — is not a post address and is refused.
-const POST_URL_PATTERN = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/[0-9]+$/;
-
-function refuse(reason: string): never {
-  console.error(`refusing POST.json: ${reason}`);
+function fail(message: string): never {
+  process.stderr.write(`main.ts: ${message}\n`);
   process.exit(1);
 }
 
-function loadPostFile(): string {
-  const sourcePath = join(BOT_DIR, POST_FILENAME);
-  if (!existsSync(sourcePath)) {
-    refuse(`no ${POST_FILENAME} in ${BOT_DIR}`);
-  }
-  return readFileSync(sourcePath, 'utf8');
-}
+function main(): void {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const postPath = join(here, POST_FILENAME);
 
-function extractPostUrl(raw: string): string {
+  let raw: string;
+  try {
+    raw = readFileSync(postPath, "utf8");
+  } catch {
+    fail(`cannot read ${POST_FILENAME} next to main.ts`);
+  }
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw!);
   } catch {
-    refuse(`${POST_FILENAME} is not valid JSON`);
+    fail(`${POST_FILENAME} is not valid JSON`);
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    refuse(`${POST_FILENAME} must be a JSON object with a single "url" key`);
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    fail(`${POST_FILENAME} must be a JSON object, not an array or scalar`);
   }
-  const keys = Object.keys(parsed);
-  if (keys.length !== 1 || keys[0] !== 'url') {
-    refuse(`${POST_FILENAME} must hold exactly one key, "url" (found ${keys.length})`);
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length !== 1 || entries[0][0] !== "url") {
+    fail(`${POST_FILENAME} must have exactly one key, "url"`);
   }
-  const url = (parsed as { url: unknown }).url;
-  if (typeof url !== 'string' || !POST_URL_PATTERN.test(url)) {
-    refuse(`"url" is not a real x.com status address: ${String(url)}`);
+  const url = entries[0][1];
+  if (typeof url !== "string") {
+    fail(`"url" in ${POST_FILENAME} must be a string`);
   }
-  // A real status id is long (today's are 19 digits). A short one means the
-  // address was truncated or mistyped, so refuse it rather than hand on a
-  // dead link.
-  const statusId = url.split('/').pop() ?? '';
-  if (statusId.length < 10) {
-    refuse(`status id looks truncated (only ${statusId.length} digits): ${url}`);
+  if (!POST_URL_RE.test(url)) {
+    fail(
+      `"url" must be https://x.com/<handle>/status/<id> (or twitter.com), got ${JSON.stringify(url)}`,
+    );
   }
-  return url;
+
+  // Deterministic output: fixed key order, fixed trailing newline.
+  const outText = JSON.stringify({ url }) + "\n";
+
+  const outDir =
+    process.env.MAKEFUN_OUTPUT_DIR && process.env.MAKEFUN_OUTPUT_DIR.length > 0
+      ? process.env.MAKEFUN_OUTPUT_DIR
+      : join(here, "output");
+  try {
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, OUTPUT_FILENAME), outText, "utf8");
+  } catch {
+    fail(`cannot write ${OUTPUT_FILENAME} into ${outDir}`);
+  }
+
+  process.stdout.write(outText);
 }
 
-function handOver(): void {
-  const raw = loadPostFile();
-  const url = extractPostUrl(raw);
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  copyFileSync(join(BOT_DIR, POST_FILENAME), join(OUTPUT_DIR, POST_FILENAME));
-  console.log(`post handed over: ${url}`);
-}
-
-handOver();
+main();
