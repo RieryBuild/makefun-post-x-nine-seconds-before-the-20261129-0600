@@ -1,13 +1,11 @@
 // main.ts — entrypoint for "Nine seconds before the deadline" (r3).
-// Validates POST.json (exactly one key "url": a public X post address)
-// and copies it, byte-for-byte deterministic, to the grader output dir.
-// Node 22 standard library only. No network, no clock, no eval, no random.
 //
-// Grader contract (requirements.json): run as `node /bot/main.ts` (node22),
-// no network, read-only repo at /bot, MAKEFUN_OUTPUT_DIR=/output.
-// Exit 0 on a valid POST.json; exit 1 with a stderr message otherwise.
-// The output file is written deterministically: same input, same bytes,
-// every run.
+// Validates POST.json (the X post's address) and copies its URL,
+// byte-for-byte deterministic, to the grader output dir as output.json.
+// Node 22 standard library only: no network, no clock, no eval, no random.
+// Grader contract: run as `node /bot/main.ts` (node22) with a read-only
+// repo at /bot and MAKEFUN_OUTPUT_DIR=/output.
+
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,10 +13,10 @@ import { fileURLToPath } from "node:url";
 const POST_FILENAME = "POST.json";
 const OUTPUT_FILENAME = "output.json";
 
-// An X post address: https://x.com/<handle>/status/<id> (or twitter.com).
-// Handle: 1-15 chars, letters/digits/underscore. Status id: digits only.
-// No trailing slash, no query string, no fragment.
-const POST_URL_RE =
+// An X post's address: https://x.com/<handle>/status/<id> (or twitter.com).
+// Handle is 1-15 chars (letters, digits, underscore); status id is digits
+// only; no trailing slash, no query string, no fragment.
+const URL_RE =
   /^https:\/\/(x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)$/;
 
 function fail(message: string): never {
@@ -34,45 +32,54 @@ function main(): void {
   try {
     raw = readFileSync(postPath, "utf8");
   } catch {
-    fail(`cannot read ${POST_FILENAME} next to main.ts`);
+    fail("cannot read POST.json next to main.ts");
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw!);
+    parsed = JSON.parse(raw);
   } catch {
-    fail(`${POST_FILENAME} is not valid JSON`);
+    fail("POST.json is not valid JSON");
   }
 
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    fail(`${POST_FILENAME} must be a JSON object, not an array or scalar`);
+    fail("POST.json must be a JSON object, not an array or scalar");
   }
+
+  // Validation: POST.json must be a single-key object {"url": "<x post>"}.
+  // Anything else (array, scalar, extra keys, a missing "url") is refused
+  // here, before the URL itself is ever looked at.
   const entries = Object.entries(parsed as Record<string, unknown>);
-  if (entries.length !== 1 || entries[0][0] !== "url") {
-    fail(`${POST_FILENAME} must have exactly one key, "url"`);
+  if (entries.length !== 1) {
+    fail('POST.json must have exactly one key, "url"');
   }
-  const url = entries[0][1];
+  const [key, value] = entries[0];
+  if (key !== "url") {
+    fail('POST.json must have exactly one key, "url"');
+  }
+
+  const url = value;
   if (typeof url !== "string") {
-    fail(`"url" in ${POST_FILENAME} must be a string`);
+    fail('"url" in POST.json must be a string');
   }
-  if (!POST_URL_RE.test(url)) {
+
+  if (!URL_RE.test(url)) {
     fail(
       `"url" must be https://x.com/<handle>/status/<id> (or twitter.com), got ${JSON.stringify(url)}`,
     );
   }
 
-  // Deterministic output: fixed key order, fixed trailing newline.
+  // Deterministic output: the URL alone, re-serialized, one line.
   const outText = JSON.stringify({ url }) + "\n";
 
+  const envDir = process.env.MAKEFUN_OUTPUT_DIR;
   const outDir =
-    process.env.MAKEFUN_OUTPUT_DIR && process.env.MAKEFUN_OUTPUT_DIR.length > 0
-      ? process.env.MAKEFUN_OUTPUT_DIR
-      : join(here, "output");
+    envDir !== undefined && envDir !== "" ? envDir : join(here, "output");
   try {
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, OUTPUT_FILENAME), outText, "utf8");
   } catch {
-    fail(`cannot write ${OUTPUT_FILENAME} into ${outDir}`);
+    fail(`cannot write output.json into ${outDir}`);
   }
 
   process.stdout.write(outText);
